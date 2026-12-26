@@ -21,17 +21,17 @@ for host setup details.
 
 ## Configuration
 
-Configure the integration in `configuration.yaml`:
+Add **ModemManager interface (SMS, Calls)** from **Settings → Devices & services → Add integration**. The setup form asks for:
 
-```yaml
-mm_modem:
-  connection_name: Unite
-  remove_incoming_sms: false
-```
+- `connection_name`: the NetworkManager profile used by the LTE services.
+- `remove_incoming_sms`: whether incoming messages are removed after processing.
 
-`connection_name` selects the NetworkManager profile used by the LTE services.
-`remove_incoming_sms` controls whether incoming messages are removed after
-processing.
+Both settings can be changed later from the integration's **Configure** menu;
+the integration reloads to apply changes. Only one config entry is supported.
+
+Existing `mm_modem` YAML configuration is imported automatically on startup.
+Remove the YAML block from `configuration.yaml` after the import completes; new
+installations should use the UI setup.
 
 ## Entities and services
 

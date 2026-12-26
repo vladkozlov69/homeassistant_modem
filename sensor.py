@@ -76,12 +76,12 @@ class GsmModemSmsSensor(SensorEntity):
             return False
         if isinstance(conf_entry, Mapping):
             return bool(conf_entry.get(CONF_REMOVE_INCOMING_SMS, False))
+        options = getattr(conf_entry, "options", None)
+        if isinstance(options, Mapping) and CONF_REMOVE_INCOMING_SMS in options:
+            return bool(options[CONF_REMOVE_INCOMING_SMS])
         data = getattr(conf_entry, "data", None)
         if isinstance(data, Mapping) and CONF_REMOVE_INCOMING_SMS in data:
-            return bool(data.get(CONF_REMOVE_INCOMING_SMS, False))
-        options = getattr(conf_entry, "options", None)
-        if isinstance(options, Mapping):
-            return bool(options.get(CONF_REMOVE_INCOMING_SMS, False))
+            return bool(data[CONF_REMOVE_INCOMING_SMS])
         return False
 
     def get_gateway(self):
