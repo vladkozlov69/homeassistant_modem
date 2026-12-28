@@ -82,6 +82,37 @@ def _stub_homeassistant_if_missing() -> None:
         pass
 
     ha = _ensure_module("homeassistant")
+    config_entries = _ensure_module("homeassistant.config_entries")
+    config_entries.SOURCE_IMPORT = "import"
+
+    class ConfigFlow:
+        def __init_subclass__(cls, domain=None, **kwargs):
+            super().__init_subclass__(**kwargs)
+            cls.domain = domain
+
+        async def async_set_unique_id(self, _unique_id):
+            return None
+
+        def _abort_if_unique_id_configured(self):
+            return None
+
+        def async_create_entry(self, **kwargs):
+            return {"type": "create_entry", **kwargs}
+
+        def async_show_form(self, **kwargs):
+            return {"type": "form", **kwargs}
+
+    class OptionsFlow:
+        def async_create_entry(self, **kwargs):
+            return {"type": "create_entry", **kwargs}
+
+        def async_show_form(self, **kwargs):
+            return {"type": "form", **kwargs}
+
+    config_entries.ConfigFlow = ConfigFlow
+    config_entries.OptionsFlow = OptionsFlow
+    ha.config_entries = config_entries
+
     components = _ensure_module("homeassistant.components")
     helpers = _ensure_module("homeassistant.helpers")
 
@@ -118,6 +149,7 @@ def _stub_homeassistant_if_missing() -> None:
         return str(value)
 
     cv.string = _string
+    cv.boolean = bool
 
     # homeassistant.helpers.discovery
     discovery = _ensure_module("homeassistant.helpers.discovery")

@@ -34,6 +34,16 @@ class GatewayFixesTest(unittest.TestCase):
         self.assertEqual(gateway._get_config_value(CONF_NAME), "Modem")
         self.assertEqual(gateway._get_config_value(CONF_CONNECTION_NAME), "LTE")
 
+    def test_config_entry_options_override_imported_data(self):
+        gateway = Gateway(
+            SimpleNamespace(
+                data={CONF_CONNECTION_NAME: "Old LTE"},
+                options={CONF_CONNECTION_NAME: "New LTE"},
+            ),
+            None,
+        )
+        self.assertEqual(gateway._get_connection_name(), "New LTE")
+
     def test_get_lte_state_matches_active_connection_name(self):
         import gi.repository.NM as NM
 
@@ -172,6 +182,13 @@ class NotifyServiceTest(unittest.IsolatedAsyncioTestCase):
 
 
 class SmsSensorFixesTest(unittest.IsolatedAsyncioTestCase):
+    def test_options_override_yaml_sms_removal_setting(self):
+        entry = SimpleNamespace(
+            data={CONF_REMOVE_INCOMING_SMS: False},
+            options={CONF_REMOVE_INCOMING_SMS: True},
+        )
+        self.assertTrue(GsmModemSmsSensor._read_remove_incoming_sms(entry))
+
     async def test_update_missing_gateway_is_safe(self):
         hass = Mock(data={DOMAIN: {}})
         hass.async_add_executor_job = AsyncMock(side_effect=lambda func, *a: func(*a))
@@ -259,8 +276,41 @@ class BinarySensorFixesTest(unittest.TestCase):
 
 
 class SmsForgetEventTest(unittest.IsolatedAsyncioTestCase):
+    async def test_options_update_reloads_entry(self):
+        from mm_modem import _async_update_listener
+
+        hass = Mock()
+        hass.config_entries.async_reload = AsyncMock()
+        entry = Mock(entry_id="modem-entry")
+
+        await _async_update_listener(hass, entry)
+
+        hass.config_entries.async_reload.assert_awaited_once_with("modem-entry")
+
+    async def test_legacy_yaml_is_imported(self):
+        from homeassistant import config_entries
+        from mm_modem import async_setup
+
+        hass = Mock()
+        hass.config_entries = Mock()
+        hass.config_entries.flow.async_init = AsyncMock()
+        config = {
+            DOMAIN: {
+                CONF_CONNECTION_NAME: "Unite",
+                CONF_REMOVE_INCOMING_SMS: True,
+            }
+        }
+
+        self.assertTrue(await async_setup(hass, config))
+
+        hass.config_entries.flow.async_init.assert_awaited_once_with(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_IMPORT},
+            data=config[DOMAIN],
+        )
+
     async def test_sms_forget_fires_correct_event(self):
-        from mm_modem.__init__ import async_setup_modem
+        from mm_modem.__init__ import async_setup_entry
 
         hass = Mock()
         hass.data = {DOMAIN: {}}
@@ -271,13 +321,20 @@ class SmsForgetEventTest(unittest.IsolatedAsyncioTestCase):
         hass.services = Mock()
         hass.services.has_service = Mock(return_value=False)
         hass.services.async_register = Mock()
+        hass.config_entries = Mock()
+        hass.config_entries.async_forward_entry_setups = AsyncMock()
         hass.async_add_executor_job = AsyncMock(side_effect=lambda func, *a: func(*a))
+
+        unload_callbacks = []
+        entry = Mock()
+        entry.async_on_unload = unload_callbacks.append
+        entry.add_update_listener = Mock(return_value=lambda: None)
 
         gateway = Mock()
         gateway.async_added_to_hass = AsyncMock()
 
         with patch("mm_modem.gateway.create_modem_gateway", return_value=gateway):
-            await async_setup_modem(hass, {CONF_NAME: "GSM Modem"})
+            await async_setup_entry(hass, entry)
 
         calls = [c for c in hass.services.async_register.call_args_list if c.args[1] == "sms_forget"]
         self.assertTrue(calls, "sms_forget service should be registered")
@@ -285,6 +342,23 @@ class SmsForgetEventTest(unittest.IsolatedAsyncioTestCase):
         handler(Mock())
         hass.bus.async_fire_internal.assert_called_with(EVT_SMS_FORGET)
         self.assertEqual(EVT_SMS_FORGET, "mm_modem_sms_forget")
+
+    async def test_unload_stops_gateway_after_platform_unload(self):
+        from mm_modem import async_unload_entry
+
+        gateway = Mock()
+        hass = Mock()
+        hass.data = {DOMAIN: {MODEM_GATEWAY: gateway}}
+        hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
+        entry = Mock()
+
+        self.assertTrue(await async_unload_entry(hass, entry))
+
+        hass.config_entries.async_unload_platforms.assert_awaited_once_with(
+            entry, ["binary_sensor", "sensor"]
+        )
+        gateway.stop_glib_loop.assert_called_once_with(None)
+        self.assertNotIn(MODEM_GATEWAY, hass.data[DOMAIN])
 
 
 if __name__ == "__main__":

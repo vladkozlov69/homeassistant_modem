@@ -3,14 +3,14 @@
 
 """The sms component."""
 
-from collections.abc import Mapping
 import logging
 
 import voluptuous as vol
 
+from homeassistant import config_entries
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import callback
-from homeassistant.helpers import config_validation as cv, discovery
+from homeassistant.helpers import config_validation as cv
 
 from .const import (
     ATTR_CONNECTION_NAME,
@@ -55,29 +55,26 @@ _LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup(hass, config):
-    """Set up the modem integration from YAML config."""
+    """Import the legacy YAML configuration as a config entry."""
     conf = config.get(DOMAIN)
     if conf is None:
         _LOGGER.debug("No config for %s, skipping setup.", DOMAIN)
         return True
 
-    domain_data = hass.data.setdefault(DOMAIN, {})
-    if not isinstance(domain_data, dict):
-        domain_data = {}
-        hass.data[DOMAIN] = domain_data
-    if isinstance(conf, Mapping):
-        domain_data["config"] = conf
-
-    await async_setup_modem(hass, conf)
-
-    _LOGGER.debug("Loading sensor and binary_sensor platforms")
-    await discovery.async_load_platform(hass, "sensor", DOMAIN, conf, config)
-    await discovery.async_load_platform(hass, "binary_sensor", DOMAIN, conf, config)
+    _LOGGER.warning(
+        "YAML setup for %s is deprecated; configure it from Settings > Devices & services.",
+        DOMAIN,
+    )
+    await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_IMPORT},
+        data=dict(conf),
+    )
     return True
 
 
-async def async_setup_modem(hass, config_entry):
-    """Set up the LTE Modem component."""
+async def async_setup_entry(hass, entry):
+    """Set up the LTE Modem integration from a config entry."""
 
     async def handle_send_sms(call):
         """Handle the sms sending service call."""
@@ -119,18 +116,20 @@ async def async_setup_modem(hass, config_entry):
         domain_data = {}
         hass.data[DOMAIN] = domain_data
 
-    modem_gateway = create_modem_gateway(config_entry, hass)
+    modem_gateway = create_modem_gateway(entry, hass)
     if not modem_gateway:
         return False
 
     domain_data[MODEM_GATEWAY] = modem_gateway
-    await modem_gateway.async_added_to_hass()
-
-    # Forward config entry to binary_sensor and sensor platforms
-    if hasattr(config_entry, "add_update_listener"):
+    try:
+        await modem_gateway.async_added_to_hass()
         await hass.config_entries.async_forward_entry_setups(
-            config_entry, ["binary_sensor", "sensor"]
+            entry, ["binary_sensor", "sensor"]
         )
+    except Exception:
+        modem_gateway.stop_glib_loop(None)
+        domain_data.pop(MODEM_GATEWAY, None)
+        raise
 
     hass.services.async_register(
         DOMAIN, "send_sms", handle_send_sms, schema=MM_SEND_SMS_SERVICE_SCHEMA
@@ -149,6 +148,45 @@ async def async_setup_modem(hass, config_entry):
     )
     hass.services.async_register(DOMAIN, "sms_forget", handle_sms_forget)
 
-    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, modem_gateway.stop_glib_loop)
+    entry.async_on_unload(
+        hass.bus.async_listen_once(
+            EVENT_HOMEASSISTANT_STOP, modem_gateway.stop_glib_loop
+        )
+    )
+    entry.async_on_unload(lambda: _remove_services(hass))
+    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
     return True
+
+
+async def async_unload_entry(hass, entry):
+    """Unload the integration and release gateway resources."""
+    if not await hass.config_entries.async_unload_platforms(
+        entry, ["binary_sensor", "sensor"]
+    ):
+        return False
+
+    domain_data = hass.data.get(DOMAIN, {})
+    gateway = domain_data.pop(MODEM_GATEWAY, None)
+    if gateway is not None:
+        gateway.stop_glib_loop(None)
+    return True
+
+
+async def _async_update_listener(hass, entry):
+    """Reload after options change."""
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+@callback
+def _remove_services(hass):
+    """Remove services registered by this integration."""
+    for service in (
+        "send_sms",
+        "delete_sms",
+        "dial",
+        "lte_up",
+        "lte_down",
+        "sms_forget",
+    ):
+        hass.services.async_remove(DOMAIN, service)

@@ -68,17 +68,17 @@ class Gateway:
         self._modem_object = None
 
     def _get_config_value(self, key, default=None):
-        """Read config values from YAML mappings or config-entry-like objects."""
+        """Read config values from config entries or legacy mappings."""
         config = self._config_entry
         if config is None:
             return default
         if hasattr(config, "data") and isinstance(getattr(config, "data"), Mapping):
             data = config.data
-            if key in data:
-                return data[key]
             options = getattr(config, "options", None)
             if isinstance(options, Mapping) and key in options:
                 return options[key]
+            if key in data:
+                return data[key]
         if isinstance(config, Mapping):
             return config.get(key, default)
         return getattr(config, key, default)

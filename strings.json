@@ -4,7 +4,11 @@
     "step": {
       "user": {
         "title": "Set up LTE Modem",
-        "description": "Are you sure you want to set up LTE Modem?"
+        "description": "Configure the NetworkManager connection used for LTE and whether received SMS messages should be removed.",
+        "data": {
+          "connection_name": "NetworkManager connection name",
+          "remove_incoming_sms": "Remove incoming SMS after processing"
+        }
       }
     },
     "abort": {
@@ -16,7 +20,8 @@
     "step": {
       "init": {
         "data": {
-          "connection_name": "NM Connection name"
+          "connection_name": "NetworkManager connection name",
+          "remove_incoming_sms": "Remove incoming SMS after processing"
         }
       }
     },
